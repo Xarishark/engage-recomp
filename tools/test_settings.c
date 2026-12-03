@@ -33,8 +33,37 @@ int main(void) {
     CHECK(system(cmd) == 0);
     CHECK(chdir(tmp) == 0);
 
-    // Child process 1: save custom settings to fe3hrecomp.ini
+    // Child process 1: the file as RecompLauncher edits it (recomplauncher.json settings): its keys as `key = value`
+    // or `key=value`, next to a comment and a key the game doesn't know
+    FILE *ini = fopen("fe3hrecomp.ini", "w");
+    CHECK(ini != NULL);
+    fputs("# written line by line\nfullscreen = 1\nengage_fps=30\nresolution = 2x\nupscaler = bilinear\n"
+          "antialias = smaa\nshader_wait = full\nshow_fps = 1\nvolume = 0.35\nreverb = 0\nmovie_audio = 0\n"
+          "language = zh-TW\nvibration = on\nvibration_strength = 200\nsomniel_outfits = 1\nsmooth_portraits = 1\n"
+          "not_a_setting = 5\nmouse_camera = always\nmouse_sensitivity = 2.75\nmouse_invert = 1\npad_menu_combo = 0\n",
+          ini);
+    fclose(ini);
     pid_t pid = fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        settings_load();
+        CHECK(g_settings.fullscreen && g_settings.engage_fps == 30 && g_settings.res_mode == 2);
+        CHECK(g_settings.upscaler == UPSCALE_BILINEAR && g_settings.antialias == AA_SMAA);
+        CHECK(g_settings.shader_wait == SHADER_WAIT_FULL && g_settings.show_fps);
+        CHECK(g_settings.volume > 0.349f && g_settings.volume < 0.351f && !g_settings.reverb && !g_settings.movie_audio);
+        CHECK(!strcmp(settings_language(), "zh-TW"));
+        CHECK(g_settings.vibration == VIBRATION_ON && g_settings.vibration_strength == VIBRATION_STRONG);
+        CHECK(g_settings.somniel_outfits && g_settings.smooth_portraits);
+        CHECK(g_settings.mouse_cam == MOUSE_CAM_ALWAYS && g_settings.mouse_sens == 2.75f && g_settings.mouse_invert);
+        CHECK(!g_settings.pad_menu_combo);
+        _exit(0);
+    }
+    int status = 0;
+    CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    CHECK(remove("fe3hrecomp.ini") == 0);
+
+    // Child process 2: save custom settings to fe3hrecomp.ini
+    pid = fork();
     CHECK(pid >= 0);
     if (pid == 0) {
         settings_load();
@@ -45,7 +74,6 @@ int main(void) {
         settings_save();
         _exit(0);
     }
-    int status = 0;
     CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
 
     // Parent process (fresh settings_load static guard): load and verify persistence
