@@ -1,7 +1,9 @@
 """Unit tests for Atmosphere cheat detection, incremental chunk rebuild, and Quit/Rebuild flow."""
 from pathlib import Path
+import contextlib
 import hashlib
 import importlib
+import io
 import json
 import struct
 import sys
@@ -280,6 +282,32 @@ class CheatsAndRebuildTests(unittest.TestCase):
 
             self.assertEqual(len(popens), 1)  # Must NOT relaunch game after rebuild.
             self.assertEqual(rebuilt, [(root.resolve(), False)])
+
+    def test_rebuild_without_kdialog_prints_progress(self):
+        # GNOME, RecompLauncher's Flatpak: no KDialog, so F1 > Close and Rebuild shows plain lines instead.
+        real_popen = app.subprocess.Popen
+        worker = ('import sys, time\n'
+                  'for line in ("Compiling 2 units", "Compiling chunk 1", "Compiling chunk 2"):\n'
+                  '    print(line, flush=True); time.sleep(0.6)\n'
+                  'sys.exit(int(sys.argv[1]))\n')
+        for code in (0, 1):
+            with tempfile.TemporaryDirectory() as tmp:
+                installation = app.Installation(Path(tmp) / 'install', app_dirs=False)
+                out = io.StringIO()
+                fake = lambda cmd, **kwargs: real_popen([sys.executable, '-c', worker, str(code)], **kwargs)
+                with mock.patch.object(app, 'has_kdialog', return_value=False), \
+                     mock.patch.object(app, 'dialog', side_effect=AssertionError('kdialog called')), \
+                     mock.patch.object(app.subprocess, 'Popen', side_effect=fake), \
+                     contextlib.redirect_stdout(out):
+                    if code:
+                        with self.assertRaisesRegex(RuntimeError, 'Rebuild failed'):
+                            app.rebuild_gamelib(installation)
+                    else:
+                        app.rebuild_gamelib(installation)
+                lines = out.getvalue().splitlines()
+                self.assertIn('Rebuilding game code with cheats.txt.', lines[0])
+                self.assertIn('Compiling chunk 2', lines)
+                self.assertEqual(lines[-1].startswith('Compilation finished.'), not code)
 
 
 if __name__ == '__main__':

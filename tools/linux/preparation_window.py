@@ -2,6 +2,7 @@
 """Watch preparation status and show progress for known pipelines."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -35,6 +36,8 @@ try:
             if time.monotonic() - started < 0.8:
                 time.sleep(0.1)
                 continue
+            if not shutil.which("kdialog"):  # (not on every system: the game starts without this window)
+                break
             dialog = subprocess.run(
                 ["kdialog", "--title", "Engage Recomp", "--icon", str(Path(sys.argv[3])),
                  "--progressbar", ("Preparando gráficos conocidos…" if os.environ.get('LANG', '').startswith('es')

@@ -50,6 +50,11 @@ def dialog(*args, title='Engage Recomp'):
         *map(str, args)], text=True, stdout=subprocess.PIPE, env=environment)
 
 
+def has_kdialog():
+    """KDialog is not on every system (GNOME, RecompLauncher's Flatpak): without it, --play prints plain lines."""
+    return shutil.which('kdialog') is not None
+
+
 def choose(text, default):
     result = dialog('--getexistingdirectory', default, title=text)
     if result.returncode: raise KeyboardInterrupt
@@ -790,9 +795,13 @@ def rebuild_gamelib(installation: Installation, interactive: bool = True, *, lau
                        tr('Recompilando el código del juego con cheats.txt. ',
                           'Rebuilding game code with cheats.txt. '))
             message += tr('Registro en ', 'Log at ') + str(log)
-            progress = dialog('--progressbar', textwrap.fill(message, 72), '0').stdout.strip()
-            if progress and qdbus:
-                subprocess.run([qdbus, *shlex.split(progress), 'showCancelButton', 'true'], capture_output=True)
+            if has_kdialog():
+                progress = dialog('--progressbar', textwrap.fill(message, 72), '0').stdout.strip()
+                if progress and qdbus:
+                    subprocess.run([qdbus, *shlex.split(progress), 'showCancelButton', 'true'], capture_output=True)
+            else:
+                print(message, flush=True)
+        shown = None  # (without a progress dialog: the log's newest line, printed when it changes)
         try:
             while process.poll() is None:
                 if progress and qdbus:
@@ -805,6 +814,13 @@ def rebuild_gamelib(installation: Installation, interactive: bool = True, *, lau
                     label = lines[-1][:240] if lines else tr('Preparando la compilación…', 'Preparing the build…')
                     subprocess.run([qdbus, *shlex.split(progress), 'setLabelText',
                         textwrap.fill(label, 72) + '\n' + textwrap.fill(str(log), 72)], capture_output=True)
+                elif interactive and not progress:
+                    with log.open('rb') as tail:
+                        tail.seek(max(0, log.stat().st_size - 1024))
+                        lines = tail.read().decode(errors='replace').splitlines()
+                    if lines and lines[-1].strip() and lines[-1] != shown:
+                        shown = lines[-1]
+                        print(shown[:240], flush=True)
                 time.sleep(0.5)
             if process.returncode:
                 raise RuntimeError('Rebuild failed. See ' + str(log))
@@ -814,10 +830,10 @@ def rebuild_gamelib(installation: Installation, interactive: bool = True, *, lau
             if progress and qdbus:
                 subprocess.run([qdbus, *shlex.split(progress), 'close'], capture_output=True)
     if interactive and not launch_after:
-        dialog('--msgbox', tr(
-            'Compilación finalizada. Se aplicaron los cheats de cheats.txt. Ya podés volver a abrir Engage Recomp.',
-            'Compilation finished. Cheats from cheats.txt were applied. You can launch Engage Recomp again now.'
-        ))
+        done = tr('Compilación finalizada. Se aplicaron los cheats de cheats.txt. Ya podés volver a abrir Engage Recomp.',
+                  'Compilation finished. Cheats from cheats.txt were applied. You can launch Engage Recomp again now.')
+        if has_kdialog(): dialog('--msgbox', done)
+        else: print(done, flush=True)
 
 
 def main():
@@ -968,5 +984,7 @@ if __name__ == '__main__':
     except Exception as error:
         traceback.print_exc()
         if '--prepare' in sys.argv: print(error, flush=True)  # windowless: the reason as the last line, no dialog
-        elif '--noninteractive' not in sys.argv and '--worker' not in sys.argv and '--rebuild-worker' not in sys.argv: dialog('--error', str(error))
+        elif '--noninteractive' not in sys.argv and '--worker' not in sys.argv and '--rebuild-worker' not in sys.argv:
+            if has_kdialog(): dialog('--error', str(error))
+            else: print(error, flush=True)  # (no KDialog: the reason as the last line)
         sys.exit(1)
